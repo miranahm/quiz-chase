@@ -265,6 +265,9 @@ function draw() {
   show("next", state.phase === "result" && isMyMove());
   show("again", state.phase === "over");
   byId("message").textContent = state.message;
+  const answered = state.phase === "result" || state.phase === "over";
+  const isCorrect = answered && state.question.picked === state.question.correct;
+  byId("message").className = answered ? (isCorrect ? "correct" : "wrong") : "";
   byId("subjects").textContent = state.categories.map(c => CATEGORIES[c]).join(" · ");
   byId("category").textContent = `Ämne: ${CATEGORIES[state.category]}`;
   drawReport();
@@ -284,9 +287,9 @@ function playResult() {
 }
 
 function flash(name) {
-  document.body.classList.remove("flash-correct", "flash-wrong");
-  void document.body.offsetWidth;   // restarts the animation
-  document.body.classList.add(`flash-${name}`);
+  byId("flash").className = "";
+  void byId("flash").offsetWidth;   // restarts the animation
+  byId("flash").className = name;
 }
 
 let reported = null;

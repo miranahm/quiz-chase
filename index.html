@@ -57,10 +57,20 @@
   #answers button.wrong { background: #b3372f; opacity: 1 !important; }
   #lifelines button { font-size: 15px; padding: 0 10px; }
   #message { min-height: 24px; margin: 8px 0; font-size: 17px; }
-  .flash-correct { animation: flash-correct 0.9s ease-out; }
-  .flash-wrong { animation: flash-wrong 0.9s ease-out; }
-  @keyframes flash-correct { from { background: #8fd3a8; } }
-  @keyframes flash-wrong { from { background: #eba39c; } }
+  #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
+  #flash.correct { background: #2c9c5a; animation: fade 1.4s ease-out; }
+  #flash.wrong { background: #d0392f; animation: fade 1.4s ease-out; }
+  @keyframes fade { 0%, 25% { opacity: 0.75; } 100% { opacity: 0; } }
+  #message.correct, #message.wrong {
+    max-width: 440px;
+    margin: 8px auto;
+    padding: 12px;
+    border-radius: 8px;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  #message.correct { background: #2c7a4b; }
+  #message.wrong { background: #b3372f; }
   footer { margin-top: 16px; }
 </style>
 </head>
@@ -140,7 +150,9 @@
   </footer>
 </div>
 
+<div id="flash"></div>
+
 <script src="questions.js?v=2"></script>
-<script type="module" src="game.js?v=3"></script>
+<script type="module" src="game.js?v=4"></script>
 </body>
 </html>

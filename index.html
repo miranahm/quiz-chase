@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiz Chase</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: system-ui, sans-serif;
+    background: #f4f1ea;
+    color: #22303c;
+    text-align: center;
+  }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  #status { min-height: 24px; margin: 0 0 8px; font-size: 18px; }
+  #board { width: 100%; max-width: 380px; }
+  .square { fill: #ffffff; stroke: #22303c; stroke-width: 2; }
+  .number { font-size: 13px; fill: #5b6873; text-anchor: middle; }
+  .player { transition: transform 0.4s; }
+  button {
+    min-width: 88px;
+    min-height: 48px;
+    margin: 4px;
+    font-size: 17px;
+    border: 0;
+    border-radius: 8px;
+    background: #22303c;
+    color: #ffffff;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.35; cursor: default; }
+  .secondary { background: #ffffff; color: #22303c; border: 2px solid #22303c; }
+  input[type="text"] { font-size: 17px; padding: 10px; width: 200px; border: 2px solid #22303c; border-radius: 8px; }
+  fieldset { max-width: 380px; margin: 0 auto 12px; border: 2px solid #c9c3b6; border-radius: 8px; }
+  fieldset label { margin: 0 8px; }
+  #question { max-width: 440px; margin: 0 auto; }
+  #question-text { margin: 4px 0 8px; font-size: 19px; font-weight: 600; }
+  #timer { font-size: 17px; font-variant-numeric: tabular-nums; }
+  #answers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  #answers button { margin: 0; min-width: 0; padding: 8px; }
+  #answers button.correct { background: #2c7a4b; opacity: 1; }
+  #answers button.wrong { background: #b3372f; opacity: 1; }
+  #lifelines button { font-size: 15px; padding: 0 10px; }
+  #message { min-height: 24px; margin: 8px 0; font-size: 17px; }
+  footer { margin-top: 16px; }
+</style>
+</head>
+<body>
+
+<h1>Quiz Chase</h1>
+<form id="start">
+  <fieldset>
+    <legend>Spelare 1</legend>
+    <p><input type="text" id="name-0" aria-label="Namn på spelare 1" placeholder="Namn" maxlength="15" required></p>
+    <p>
+      <label><input type="radio" name="figure-0" value="man" checked> Man</label>
+      <label><input type="radio" name="figure-0" value="woman"> Kvinna</label>
+    </p>
+  </fieldset>
+  <fieldset>
+    <legend>Spelare 2</legend>
+    <p><input type="text" id="name-1" aria-label="Namn på spelare 2" placeholder="Namn" maxlength="15" required></p>
+    <p>
+      <label><input type="radio" name="figure-1" value="man"> Man</label>
+      <label><input type="radio" name="figure-1" value="woman" checked> Kvinna</label>
+    </p>
+  </fieldset>
+  <button>Starta spelet</button>
+</form>
+
+<div id="game" hidden>
+  <p id="status" aria-live="polite"></p>
+  <svg id="board" viewBox="0 0 400 400" role="img" aria-label="Spelplan med 12 rutor i en cirkel"></svg>
+
+  <div id="levels">
+    <button data-level="1">Lätt, 1 steg</button>
+    <button data-level="2">Medel, 2 steg</button>
+    <button data-level="3">Svår, 3 steg</button>
+  </div>
+
+  <div id="question">
+    <div id="timer"></div>
+    <p id="question-text"></p>
+    <div id="answers"></div>
+    <div id="lifelines">
+      <button class="secondary" data-lifeline="fifty">50/50</button>
+      <button class="secondary" data-lifeline="swap">Ny fråga</button>
+      <button class="secondary" data-lifeline="pass">Lägg över</button>
+    </div>
+  </div>
+
+  <p id="message" aria-live="polite"></p>
+  <button id="next">Fortsätt</button>
+
+  <footer>
+    <button class="secondary" id="restart">Börja om</button>
+    <button class="secondary" id="change-players">Byt spelare</button>
+  </footer>
+</div>
+
+<script src="questions.js"></script>
+<script>
+// ---------- Settings ----------
+const SQUARES = 12;
+const SECONDS_PER_QUESTION = 20;
+const PASS_STEPS = 2;
+const START_PLAYERS = [
+  { name: "Spelare 1", figure: "man", color: "#2f6fb0", position: 0 },
+  { name: "Spelare 2", figure: "woman", color: "#c2453d", position: 6 }
+];
+
+// ---------- Game state ----------
+let players;
+let turn;          // index of the player whose turn it is
+let answering;     // index of the player answering, differs from turn when a question is passed
+let phase;         // "choose", "question", "result" or "over"
+let level;
+let question;      // { text, correct, answers, removed, picked }
+let afterResult;   // what the continue button does
+let message;
+let secondsLeft;
+let timerId;
+const decks = {};  // unused questions per level
+
+// ---------- Rules ----------
+function shuffle(list) {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function drawQuestion(wantedLevel) {
+  // Refill only when every question on the level has been used
+  if (!decks[wantedLevel] || decks[wantedLevel].length === 0) {
+    decks[wantedLevel] = shuffle(QUESTIONS.filter(q => q.level === wantedLevel));
+  }
+  const next = decks[wantedLevel].pop();
+  return {
+    text: next.text,
+    correct: next.correct,
+    answers: shuffle([next.correct, ...next.wrong]),
+    removed: [],
+    picked: null
+  };
+}
+
+function askQuestion(wantedLevel) {
+  level = wantedLevel;
+  question = drawQuestion(level);
+  answering = turn;
+  phase = "question";
+  message = "";
+  startTimer();
+  draw();
+}
+
+function answer(picked) {
+  if (phase !== "question") return;
+  stopTimer();
+  question.picked = picked;
+  phase = "result";
+
+  const player = players[answering];
+  const passed = answering !== turn;
+  const isCorrect = picked === question.correct;
+  const reason = picked === null ? "Tiden är slut." : isCorrect ? "Rätt!" : "Fel.";
+
+  if (isCorrect) {
+    const steps = passed ? PASS_STEPS : level;
+    const caught = movePlayer(player, steps);
+    message = `${reason} ${player.name} går ${steps} steg.`;
+    if (caught) {
+      phase = "over";
+      message = `${reason} ${player.name} fångade ${caught.name}!`;
+    }
+    afterResult = nextTurn;
+  } else if (passed) {
+    message = `${reason} ${players[turn].name} får en ny fråga.`;
+    afterResult = () => askQuestion(level);
+  } else {
+    message = `${reason} ${player.name} står kvar.`;
+    afterResult = nextTurn;
+  }
+  draw();
+}
+
+// Returns the caught player, or undefined. Landing on or passing someone counts.
+function movePlayer(player, steps) {
+  const caught = players.find(other => {
+    if (other === player) return false;
+    const distance = (other.position - player.position + SQUARES) % SQUARES;
+    return distance <= steps;
+  });
+  player.position = (player.position + steps) % SQUARES;
+  return caught;
+}
+
+function nextTurn() {
+  turn = (turn + 1) % players.length;
+  answering = turn;
+  phase = "choose";
+  message = "";
+  draw();
+}
+
+function useLifeline(name) {
+  const player = players[turn];
+  if (phase !== "question" || answering !== turn || !player.lifelines[name]) return;
+  player.lifelines[name] = false;
+
+  if (name === "fifty") {
+    const wrong = question.answers.filter(a => a !== question.correct);
+    question.removed = shuffle(wrong).slice(0, 2);
+    draw();
+  } else if (name === "swap") {
+    askQuestion(level);
+  } else if (name === "pass") {
+    answering = (turn + 1) % players.length;
+    startTimer();
+    draw();
+  }
+}
+
+function restart() {
+  stopTimer();
+  players = START_PLAYERS.map(player => ({
+    ...player,
+    lifelines: { fifty: true, swap: true, pass: true }
+  }));
+  turn = 0;
+  answering = 0;
+  phase = "choose";
+  message = "";
+  question = null;
+  draw();
+}
+
+// ---------- Timer ----------
+function startTimer() {
+  stopTimer();
+  const deadline = Date.now() + SECONDS_PER_QUESTION * 1000;
+  secondsLeft = SECONDS_PER_QUESTION;
+  timerId = setInterval(() => {
+    secondsLeft = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    drawTimer();
+    if (secondsLeft === 0) answer(null);
+  }, 200);
+}
+
+function stopTimer() {
+  clearInterval(timerId);
+}
+
+// ---------- Drawing ----------
+const board = document.getElementById("board");
+
+// Convert a square number to a point on the circle, square 0 at the top
+function pointOnCircle(position, radius) {
+  const angle = (position / SQUARES) * 2 * Math.PI - Math.PI / 2;
+  return {
+    x: 200 + radius * Math.cos(angle),
+    y: 200 + radius * Math.sin(angle)
+  };
+}
+
+function figureSvg(figure, color) {
+  if (figure === "woman") {
+    return `
+      <path d="M-10 -14 Q-12 -32 0 -32 Q12 -32 10 -14 Z" fill="#5a3825"/>
+      <circle cx="0" cy="-20" r="7.5" fill="#f0c9a4"/>
+      <path d="M-4 -12 H4 L13 12 H-13 Z" fill="${color}"/>
+      <path d="M-5 12 V22 M5 12 V22" stroke="#22303c" stroke-width="4"/>`;
+  }
+  return `
+    <circle cx="0" cy="-20" r="8" fill="#f0c9a4"/>
+    <path d="M-8.5 -20 Q-9 -31 0 -31 Q9 -31 8.5 -20 Q0 -27 -8.5 -20 Z" fill="#3a2a1e"/>
+    <rect x="-10" y="-12" width="20" height="20" rx="4" fill="${color}"/>
+    <path d="M-5 8 V22 M5 8 V22" stroke="#22303c" stroke-width="6"/>`;
+}
+
+function setUpBoard() {
+  let svg = "";
+  for (let i = 0; i < SQUARES; i++) {
+    const square = pointOnCircle(i, 150);
+    const label = pointOnCircle(i, 102);
+    svg += `<circle class="square" cx="${square.x}" cy="${square.y}" r="32"/>`;
+    svg += `<text class="number" x="${label.x}" y="${label.y + 4}">${i + 1}</text>`;
+  }
+  START_PLAYERS.forEach((player, i) => {
+    svg += `<g class="player" id="player-${i}">${figureSvg(player.figure, player.color)}</g>`;
+  });
+  board.innerHTML = svg;
+}
+
+function draw() {
+  players.forEach((player, i) => {
+    const point = pointOnCircle(player.position, 150);
+    // Shift the figures slightly when they share a square
+    const shared = players.some(p => p !== player && p.position === player.position);
+    const offset = shared ? (i === 0 ? -13 : 13) : 0;
+    document.getElementById(`player-${i}`).style.transform =
+      `translate(${point.x + offset}px, ${point.y + 4}px)`;
+  });
+
+  drawStatus();
+  drawQuestionPanel();
+  drawTimer();
+
+  show("levels", phase === "choose");
+  show("next", phase === "result");
+  document.getElementById("message").textContent = message;
+}
+
+function show(id, visible) {
+  document.getElementById(id).hidden = !visible;
+}
+
+function drawStatus() {
+  let text = `${players[turn].name}, välj svårighet`;
+  if (phase === "over") {
+    text = `${players[answering].name} vann!`;
+  } else if (answering !== turn) {
+    text = `${players[answering].name} svarar åt ${players[turn].name}`;
+  } else if (phase !== "choose") {
+    text = `${players[turn].name} svarar`;
+  }
+  document.getElementById("status").textContent = text;
+}
+
+function drawTimer() {
+  document.getElementById("timer").textContent =
+    phase === "question" ? `${secondsLeft} sekunder kvar` : "";
+}
+
+function drawQuestionPanel() {
+  show("question", phase !== "choose");
+  if (phase === "choose") return;
+
+  document.getElementById("question-text").textContent = question.text;
+
+  const buttons = question.answers.map(text => {
+    const button = document.createElement("button");
+    button.textContent = text;
+    button.disabled = phase !== "question" || question.removed.includes(text);
+    if (phase !== "question") {
+      if (text === question.correct) button.className = "correct";
+      else if (text === question.picked) button.className = "wrong";
+    }
+    button.addEventListener("click", () => answer(text));
+    return button;
+  });
+  document.getElementById("answers").replaceChildren(...buttons);
+
+  show("lifelines", phase === "question" && answering === turn);
+  document.querySelectorAll("[data-lifeline]").forEach(button => {
+    button.disabled = !players[turn].lifelines[button.dataset.lifeline];
+  });
+}
+
+// ---------- Start ----------
+document.getElementById("start").addEventListener("submit", event => {
+  event.preventDefault();
+  START_PLAYERS.forEach((player, i) => {
+    player.name = document.getElementById(`name-${i}`).value.trim() || `Spelare ${i + 1}`;
+    player.figure = document.querySelector(`[name="figure-${i}"]:checked`).value;
+  });
+  setUpBoard();
+  show("start", false);
+  show("game", true);
+  restart();
+});
+
+document.querySelectorAll("[data-level]").forEach(button => {
+  button.addEventListener("click", () => askQuestion(Number(button.dataset.level)));
+});
+document.querySelectorAll("[data-lifeline]").forEach(button => {
+  button.addEventListener("click", () => useLifeline(button.dataset.lifeline));
+});
+document.getElementById("next").addEventListener("click", () => afterResult());
+document.getElementById("restart").addEventListener("click", restart);
+document.getElementById("change-players").addEventListener("click", () => {
+  stopTimer();
+  show("game", false);
+  show("start", true);
+});
+</script>
+</body>
+</html>

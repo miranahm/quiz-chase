@@ -17,7 +17,6 @@ function unlock() {
 document.addEventListener("click", unlock, true);
 
 function tone(frequency, start, length, type = "sine", volume = 0.2) {
-  if (!on || context?.state !== "running") return;
   const from = context.currentTime + start;
   const oscillator = context.createOscillator();
   const gain = context.createGain();
@@ -31,18 +30,35 @@ function tone(frequency, start, length, type = "sine", volume = 0.2) {
   oscillator.stop(from + length);
 }
 
+// Phones pause the sound after calls and when the page has been in the background
+async function play(melody) {
+  if (!on || !context) return;
+  try {
+    if (context.state !== "running") await context.resume();
+    melody();
+  } catch {
+    // The phone does not allow sound right now
+  }
+}
+
 export function correct() {
-  tone(660, 0, 0.15);
-  tone(880, 0.12, 0.3);
+  play(() => {
+    tone(660, 0, 0.15);
+    tone(880, 0.12, 0.3);
+  });
 }
 
 export function wrong() {
-  tone(220, 0, 0.2, "triangle", 0.3);
-  tone(165, 0.18, 0.4, "triangle", 0.3);
+  play(() => {
+    tone(330, 0, 0.2, "triangle", 0.35);
+    tone(247, 0.18, 0.4, "triangle", 0.35);
+  });
 }
 
 export function win() {
-  [523, 659, 784, 1047].forEach((frequency, i) => tone(frequency, i * 0.13, i === 3 ? 0.6 : 0.2));
+  play(() => {
+    [523, 659, 784, 1047].forEach((frequency, i) => tone(frequency, i * 0.13, i === 3 ? 0.6 : 0.2));
+  });
 }
 
 export function isOn() {

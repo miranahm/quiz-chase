@@ -1,4 +1,4 @@
-import * as sound from "./sound.js?v=2";
+import * as sound from "./sound.js?v=3";
 
 // ---------- Settings ----------
 const SQUARES = 12;
@@ -85,7 +85,7 @@ function newGame(starter = 0) {
     level: null,
     question: null,       // { text, correct, answers, removed, picked }
     deadline: null,
-    retry: false,         // true when the same player gets a new question
+    winner: null,
     message: ""
   };
 }
@@ -106,33 +106,33 @@ function askQuestion(s, level) {
   };
   s.answering = s.turn;
   s.phase = "question";
-  s.retry = false;
   s.message = "";
   s.deadline = now() + SECONDS_PER_QUESTION * 1000;
 }
 
 function answer(s, picked) {
-  const seat = s.answering;
-  const passed = seat !== s.turn;
+  const passed = s.answering !== s.turn;
   const isCorrect = picked === s.question.correct;
-  const reason = picked === null ? "Tiden är slut." : isCorrect ? "Rätt!" : "Fel.";
+  let reason = picked === null ? "Tiden är slut." : isCorrect ? "Rätt!" : "Fel.";
+  if (passed && !isCorrect) reason = `${players[s.answering].name} klarade inte frågan.`;
   s.question.picked = picked;
   s.phase = "result";
 
-  if (isCorrect) {
-    const steps = passed ? PASS_STEPS : s.level;
-    const caught = move(s, seat, steps);
-    if (caught === -1) {
-      s.message = `${reason} ${players[seat].name} går ${steps} steg.`;
-    } else {
-      s.phase = "over";
-      s.message = `${reason} ${players[seat].name} fångade ${players[caught].name}!`;
-    }
-  } else if (passed) {
-    s.retry = true;
-    s.message = `${reason} ${players[s.turn].name} får en ny fråga.`;
+  if (!isCorrect && !passed) {
+    s.message = `${reason} ${players[s.turn].name} står kvar.`;
+    return;
+  }
+
+  // A passed question is a bet: whoever wins it moves
+  const mover = isCorrect ? s.answering : s.turn;
+  const steps = passed ? PASS_STEPS : s.level;
+  const caught = move(s, mover, steps);
+  if (caught === -1) {
+    s.message = `${reason} ${players[mover].name} går ${steps} steg.`;
   } else {
-    s.message = `${reason} ${players[seat].name} står kvar.`;
+    s.phase = "over";
+    s.winner = mover;
+    s.message = `${reason} ${players[mover].name} fångade ${players[caught].name}!`;
   }
 }
 
@@ -147,10 +147,6 @@ function move(s, seat, steps) {
 }
 
 function continueGame(s) {
-  if (s.retry) {
-    askQuestion(s, s.level);
-    return;
-  }
   s.turn = nextSeat(s.turn);
   s.category = randomFrom(s.categories);
   s.answering = s.turn;
@@ -175,7 +171,7 @@ function useLifeline(s, name) {
 function activeSeat() {
   if (state.phase === "choose") return state.turn;
   if (state.phase === "question") return state.answering;
-  if (state.phase === "result") return state.retry ? state.turn : nextSeat(state.turn);
+  if (state.phase === "result") return nextSeat(state.turn);
   return null;
 }
 
@@ -279,11 +275,18 @@ let lastPhase = null;
 function playResult() {
   const answered = state.phase === "result" || state.phase === "over";
   if (lastPhase === "question" && answered) {
+    flash(state.question.picked === state.question.correct ? "correct" : "wrong");
     if (state.phase === "over") sound.win();
     else if (state.question.picked === state.question.correct) sound.correct();
     else sound.wrong();
   }
   lastPhase = state.phase;
+}
+
+function flash(name) {
+  document.body.classList.remove("flash-correct", "flash-wrong");
+  void document.body.offsetWidth;   // restarts the animation
+  document.body.classList.add(`flash-${name}`);
 }
 
 let reported = null;
@@ -314,7 +317,8 @@ function statusText() {
   const mine = mySeat !== null && isMyMove();
   const active = activeSeat();
   if (phase === "over") {
-    return answering === mySeat ? "Du vann!" : `${players[answering].name} vann!`;
+    const winner = state.winner ?? answering;
+    return winner === mySeat ? "Du vann!" : `${players[winner].name} vann!`;
   }
   if (phase === "choose") {
     return mine ? "Din tur, välj svårighet" : `${players[turn].name} väljer svårighet`;
@@ -435,7 +439,7 @@ function readPlayer(i) {
 
 async function connect() {
   if (!online) {
-    const module = await import("./online.js?v=2");
+    const module = await import("./online.js?v=3");
     await module.signIn();
     online = module;
   }
@@ -443,6 +447,7 @@ async function connect() {
 
 function openRoom(id, seat) {
   mySeat = seat;
+  state = null;
   history.replaceState(null, "", `?rum=${id}`);
   online.watchRoom(id, seat, {
     onPlayers(list) {
@@ -459,6 +464,7 @@ function openRoom(id, seat) {
     onState(newState) {
       if (newState && !newState.categories) {
         showError("Spelet skapades i en äldre version. Skapa ett nytt spel.");
+        online.leaveRoom();
         showScreen("home");
         return;
       }

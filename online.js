@@ -20,6 +20,7 @@ const db = getDatabase(app);
 let uid;
 let stateRef;
 let clockOffset = 0;
+let listeners = [];
 
 export async function signIn() {
   uid = (await signInAnonymously(auth)).user.uid;
@@ -74,24 +75,31 @@ export async function reportQuestion(report) {
   await push(ref(db, "reports"), { ...report, reportedAt: serverTimestamp() });
 }
 
+// Stops listening, so that an old game cannot affect a new one
+export function leaveRoom() {
+  listeners.forEach(stop => stop());
+  listeners = [];
+}
+
 export function watchRoom(id, seat, { onPlayers, onState, onError }) {
+  leaveRoom();
   stateRef = ref(db, `rooms/${id}/state`);
 
-  onValue(stateRef, snapshot => {
+  listeners.push(onValue(stateRef, snapshot => {
     onState(snapshot.exists() ? JSON.parse(snapshot.val()) : null);
-  }, onError);
+  }, onError));
 
-  onValue(ref(db, `rooms/${id}/players`), snapshot => {
+  listeners.push(onValue(ref(db, `rooms/${id}/players`), snapshot => {
     onPlayers([0, 1].map(i => snapshot.child(String(i)).val()).filter(Boolean));
-  }, onError);
+  }, onError));
 
   // Runs again after every reconnect
   const onlineRef = ref(db, `rooms/${id}/players/${seat}/online`);
-  onValue(ref(db, ".info/connected"), async snapshot => {
+  listeners.push(onValue(ref(db, ".info/connected"), async snapshot => {
     if (!snapshot.val()) return;
     await onDisconnect(onlineRef).set(false);
     await set(onlineRef, true);
-  });
+  }));
 }
 
 export async function startGame(firstState) {

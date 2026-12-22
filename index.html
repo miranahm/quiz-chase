@@ -57,6 +57,10 @@
   #answers button.wrong { background: #b3372f; opacity: 1 !important; }
   #lifelines button { font-size: 15px; padding: 0 10px; }
   #message { min-height: 24px; margin: 8px 0; font-size: 17px; }
+  .flash-correct { animation: flash-correct 0.9s ease-out; }
+  .flash-wrong { animation: flash-wrong 0.9s ease-out; }
+  @keyframes flash-correct { from { background: #8fd3a8; } }
+  @keyframes flash-wrong { from { background: #eba39c; } }
   footer { margin-top: 16px; }
 </style>
 </head>
@@ -137,6 +141,6 @@
 </div>
 
 <script src="questions.js?v=2"></script>
-<script type="module" src="game.js?v=2"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>

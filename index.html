@@ -41,8 +41,12 @@
   button:disabled { opacity: 0.35; cursor: default; }
   .secondary { background: #ffffff; color: #22303c; border: 2px solid #22303c; }
   input[type="text"] { font-size: 17px; padding: 10px; width: 200px; border: 2px solid #22303c; border-radius: 8px; }
+  select { font-size: 17px; padding: 10px; width: 200px; margin-top: 4px; border: 2px solid #22303c; border-radius: 8px; background: #ffffff; color: #22303c; }
   fieldset { max-width: 380px; margin: 0 auto 12px; border: 2px solid #c9c3b6; border-radius: 8px; }
   fieldset label { margin: 0 8px; }
+  #category { min-height: 24px; margin: 0 0 8px; font-size: 19px; font-weight: 600; }
+  #subjects { margin: 0 0 4px; font-size: 15px; color: #5b6873; }
+  .plain { min-height: 44px; background: none; color: #22303c; font-size: 15px; text-decoration: underline; }
   #question { max-width: 440px; margin: 0 auto; }
   #question-text { margin: 4px 0 8px; font-size: 19px; font-weight: 600; }
   #timer { font-size: 17px; font-variant-numeric: tabular-nums; }
@@ -75,6 +79,7 @@
       <label><input type="radio" name="figure-0" value="man" checked> Man</label>
       <label><input type="radio" name="figure-0" value="woman"> Kvinna</label>
     </p>
+    <p><label for="category-0">Ditt ämne</label><br><select id="category-0"></select></p>
   </fieldset>
   <fieldset id="player-1-fields">
     <legend id="player-1-legend">Spelare 2</legend>
@@ -83,8 +88,10 @@
       <label><input type="radio" name="figure-1" value="man"> Man</label>
       <label><input type="radio" name="figure-1" value="woman" checked> Kvinna</label>
     </p>
+    <p><label for="category-1">Ditt ämne</label><br><select id="category-1"></select></p>
   </fieldset>
   <button id="submit">Starta spelet</button>
+  <p id="taken-note" hidden></p>
 </form>
 
 <div id="lobby" hidden>
@@ -96,9 +103,11 @@
 
 <div id="game" hidden>
   <div id="legend"></div>
+  <p id="subjects"></p>
   <p id="status" aria-live="polite"></p>
   <svg id="board" viewBox="0 0 400 400" role="img" aria-label="Spelplan med 12 rutor i en cirkel"></svg>
 
+  <p id="category"></p>
   <div id="levels">
     <button data-level="1">Lätt, 1 steg</button>
     <button data-level="2">Medel, 2 steg</button>
@@ -119,13 +128,15 @@
   <p id="message" aria-live="polite"></p>
   <button id="next">Fortsätt</button>
   <button id="again">Spela igen</button>
+  <div><button class="plain" id="report">Rapportera fel i frågan</button></div>
 
   <footer>
+    <button class="secondary" id="sound"></button>
     <button class="secondary" id="leave">Till startsidan</button>
   </footer>
 </div>
 
-<script src="questions.js"></script>
-<script type="module" src="game.js"></script>
+<script src="questions.js?v=2"></script>
+<script type="module" src="game.js?v=2"></script>
 </body>
 </html>

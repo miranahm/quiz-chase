@@ -2,7 +2,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import {
-  getDatabase, ref, set, update, onValue, onDisconnect, runTransaction, serverTimestamp
+  getDatabase, ref, set, push, update, onValue, onDisconnect, runTransaction, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
 // These values identify the project and are not secret.
@@ -61,6 +61,17 @@ export async function findSeat(id) {
   if (list[0]?.uid === uid) return 0;
   if (list[1]?.uid === uid) return 1;
   return list[1] ? "full" : "free";
+}
+
+export async function takenCategory(id) {
+  const snapshot = await new Promise((resolve, reject) =>
+    onValue(ref(db, `rooms/${id}/players/0/category`), resolve, reject, { onlyOnce: true }));
+  return snapshot.val();
+}
+
+// Reports are read in the Firebase console, under Realtime Database > reports
+export async function reportQuestion(report) {
+  await push(ref(db, "reports"), { ...report, reportedAt: serverTimestamp() });
 }
 
 export function watchRoom(id, seat, { onPlayers, onState, onError }) {

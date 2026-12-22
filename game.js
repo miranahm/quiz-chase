@@ -1,3 +1,5 @@
+import * as sound from "./sound.js?v=2";
+
 // ---------- Settings ----------
 const SQUARES = 12;
 const SECONDS_PER_QUESTION = 20;
@@ -6,7 +8,7 @@ const COLORS = ["#2f6fb0", "#c2453d"];
 
 // ---------- What this device knows ----------
 let state = null;     // the whole game, shared between devices when playing online
-let players = [];     // [{ name, figure, online }]
+let players = [];     // [{ name, figure, category, online }]
 let mySeat = null;    // 0 or 1 online, null when both players share one device
 let online = null;    // the online module, loaded only when needed
 let mode = null;      // "local", "create" or "join"
@@ -16,7 +18,46 @@ const roomId = new URLSearchParams(location.search).get("rum");
 const byId = id => document.getElementById(id);
 const now = () => (online ? online.serverNow() : Date.now());
 
+// ---------- Questions this device has seen ----------
+// Kept between games, so that questions do not come back until the subject runs out
+const seen = new Set();
+try {
+  JSON.parse(localStorage.getItem("seen") || "[]").forEach(text => seen.add(text));
+} catch {
+  // Storage is blocked or damaged, the list then only lasts until the page is closed
+}
+
+function saveSeen() {
+  try {
+    localStorage.setItem("seen", JSON.stringify([...seen]));
+  } catch {
+    // See above
+  }
+}
+
+function remember(text) {
+  if (seen.has(text)) return;
+  seen.add(text);
+  saveSeen();
+}
+
+function pickQuestion(category, level) {
+  const all = QUESTIONS.filter(q => q.category === category && q.level === level);
+  let unseen = all.filter(q => !seen.has(q.text));
+  if (unseen.length === 0) {
+    // Everything has been asked, start over but do not repeat the latest question
+    all.forEach(q => seen.delete(q.text));
+    saveSeen();
+    unseen = all.filter(q => q.text !== state.question?.text);
+  }
+  return randomFrom(unseen);
+}
+
 // ---------- Rules ----------
+function randomFrom(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
 function shuffle(list) {
   const copy = [...list];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -26,7 +67,11 @@ function shuffle(list) {
   return copy;
 }
 
-function newGame(starter = 0, used = []) {
+function newGame(starter = 0) {
+  // One subject each and a random third
+  const chosen = players.map(p => p.category);
+  const third = randomFrom(Object.keys(CATEGORIES).filter(c => !chosen.includes(c)));
+  const categories = [...chosen, third];
   return {
     version: 1,
     starter,
@@ -35,12 +80,13 @@ function newGame(starter = 0, used = []) {
     phase: "choose",      // "choose", "question", "result" or "over"
     positions: players.map((_, i) => (i * SQUARES) / players.length),
     lifelines: players.map(() => ({ fifty: true, swap: true, pass: true })),
+    categories,
+    category: randomFrom(categories),
     level: null,
     question: null,       // { text, correct, answers, removed, picked }
     deadline: null,
     retry: false,         // true when the same player gets a new question
-    message: "",
-    used                  // indexes of questions already asked
+    message: ""
   };
 }
 
@@ -49,16 +95,7 @@ function nextSeat(seat) {
 }
 
 function askQuestion(s, level) {
-  const onLevel = QUESTIONS.map((_, i) => i).filter(i => QUESTIONS[i].level === level);
-  let unused = onLevel.filter(i => !s.used.includes(i));
-  if (unused.length === 0) {
-    // Every question on the level has been asked, start over
-    s.used = s.used.filter(i => !onLevel.includes(i));
-    unused = onLevel;
-  }
-  const index = shuffle(unused)[0];
-  const picked = QUESTIONS[index];
-  s.used.push(index);
+  const picked = pickQuestion(s.category, level);
   s.level = level;
   s.question = {
     text: picked.text,
@@ -115,6 +152,7 @@ function continueGame(s) {
     return;
   }
   s.turn = nextSeat(s.turn);
+  s.category = randomFrom(s.categories);
   s.answering = s.turn;
   s.phase = "choose";
   s.message = "";
@@ -152,7 +190,7 @@ async function change(update) {
   const after = structuredClone(before);
   update(after);
   after.version = before.version + 1;
-  if (!online) {
+  if (mySeat === null) {
     state = after;
     draw();
     return;
@@ -212,6 +250,8 @@ function draw() {
   showScreen("game");
   drawBoard();
   drawLegend();
+  playResult();
+  if (state.question) remember(state.question.text);
 
   state.positions.forEach((position, i) => {
     const point = pointOnCircle(position, 150);
@@ -229,6 +269,29 @@ function draw() {
   show("next", state.phase === "result" && isMyMove());
   show("again", state.phase === "over");
   byId("message").textContent = state.message;
+  byId("subjects").textContent = state.categories.map(c => CATEGORIES[c]).join(" · ");
+  byId("category").textContent = `Ämne: ${CATEGORIES[state.category]}`;
+  drawReport();
+}
+
+// Plays a sound when an answer arrives, on both devices
+let lastPhase = null;
+function playResult() {
+  const answered = state.phase === "result" || state.phase === "over";
+  if (lastPhase === "question" && answered) {
+    if (state.phase === "over") sound.win();
+    else if (state.question.picked === state.question.correct) sound.correct();
+    else sound.wrong();
+  }
+  lastPhase = state.phase;
+}
+
+let reported = null;
+function drawReport() {
+  show("report", state.phase === "result" || state.phase === "over");
+  const done = reported !== null && reported === state.question?.text;
+  byId("report").disabled = done;
+  byId("report").textContent = done ? "Tack, frågan är rapporterad" : "Rapportera fel i frågan";
 }
 
 function drawLegend() {
@@ -334,14 +397,37 @@ function showForm(newMode) {
   const local = mode === "local";
   show("player-1-fields", local);
   byId("player-1-fields").disabled = !local;
+  if (local) blockCategory(1, byId("category-0").value);
   byId("player-0-legend").textContent = local ? "Spelare 1" : "Du";
   byId("submit").textContent =
     { local: "Starta spelet", create: "Skapa spel", join: "Gå med" }[mode];
   showScreen("start");
 }
 
+// Two players cannot have the same subject
+function blockCategory(i, taken) {
+  const select = byId(`category-${i}`);
+  [...select.options].forEach(option => {
+    option.disabled = option.value === taken;
+  });
+  if (select.value === taken) {
+    select.value = [...select.options].find(option => !option.disabled).value;
+  }
+}
+
+function fillCategories() {
+  [0, 1].forEach(i => {
+    byId(`category-${i}`).replaceChildren(
+      ...Object.entries(CATEGORIES).map(([key, name]) => new Option(name, key)));
+  });
+  byId("category-0").addEventListener("change", () => {
+    if (mode === "local") blockCategory(1, byId("category-0").value);
+  });
+}
+
 function readPlayer(i) {
   return {
+    category: byId(`category-${i}`).value,
     name: byId(`name-${i}`).value.trim() || `Spelare ${i + 1}`,
     figure: document.querySelector(`[name="figure-${i}"]:checked`).value
   };
@@ -349,7 +435,7 @@ function readPlayer(i) {
 
 async function connect() {
   if (!online) {
-    const module = await import("./online.js");
+    const module = await import("./online.js?v=2");
     await module.signIn();
     online = module;
   }
@@ -371,6 +457,11 @@ function openRoom(id, seat) {
       }
     },
     onState(newState) {
+      if (newState && !newState.categories) {
+        showError("Spelet skapades i en äldre version. Skapa ett nytt spel.");
+        showScreen("home");
+        return;
+      }
       state = newState;
       if (state && players.length === 2) draw();
     },
@@ -417,7 +508,29 @@ document.querySelectorAll("[data-lifeline]").forEach(button => {
 });
 byId("next").addEventListener("click", () => change(continueGame));
 byId("again").addEventListener("click", () =>
-  change(s => Object.assign(s, newGame(nextSeat(s.starter), s.used))));
+  change(s => Object.assign(s, newGame(nextSeat(s.starter)))));
+byId("report").addEventListener("click", async () => {
+  const { question, category } = state;
+  byId("report").disabled = true;
+  try {
+    await connect();
+    await online.reportQuestion({ text: question.text, answer: question.correct, category });
+    reported = question.text;
+  } catch (error) {
+    showError("Frågan kunde inte rapporteras.", error);
+  }
+  drawReport();
+});
+
+function drawSound() {
+  byId("sound").textContent = sound.isOn() ? "Ljud på" : "Ljud av";
+}
+byId("sound").addEventListener("click", () => {
+  sound.toggle();
+  drawSound();
+});
+drawSound();
+
 byId("leave").addEventListener("click", () => {
   if (state.phase === "over" || confirm("Vill du lämna spelet?")) {
     location.href = location.pathname;
@@ -454,6 +567,10 @@ async function openLink() {
       showScreen("home");
     } else if (seat === "free") {
       showForm("join");
+      const taken = await online.takenCategory(roomId);
+      blockCategory(0, taken);
+      byId("taken-note").textContent = `Den andra spelaren har valt ${CATEGORIES[taken]}.`;
+      show("taken-note", true);
     } else {
       openRoom(roomId, seat);
     }
@@ -463,6 +580,7 @@ async function openLink() {
   }
 }
 
+fillCategories();
 if (roomId) {
   openLink();
 } else {
